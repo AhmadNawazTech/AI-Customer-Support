@@ -1,0 +1,22 @@
+[
+    {
+        "question": "What is your return policy?",
+        "answer": "TechStore accepts returns within 7 days of delivery. Products must be unused and in their original packaging."
+    },
+    {
+        "question": "How long does delivery take?",
+        "answer": "Standard delivery usually takes 3 to 5 business days."
+    },
+    {
+        "question": "Which payment methods do you accept?",
+        "answer": "We accept cash on delivery and bank transfers."
+    },
+    {
+        "question": "Do you offer free shipping?",
+        "answer": "Yes, shipping is free on orders above Rs. 5,000. Orders below this amount have a Rs. 200 delivery fee."
+    },
+    {
+        "question": "How can I contact customer support?",
+        "answer": "You can contact our support team at support@techstore.com."
+    }
+]
