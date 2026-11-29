@@ -26,6 +26,18 @@ def extract_order_number(message):
 
     return None
 
+def is_new_customer_request(message):
+    message = message.strip().lower()
+
+    # Common greetings and new requests
+    if message in ["hello", "hi", "hey", "help", "thanks"]:
+        return True
+
+    # Questions or messages containing multiple words
+    if "?" in message or len(message.split()) > 1:
+        return True
+
+    return False
 
 def get_order_status(order_number, customer_email):
     order = get_order_by_email(order_number, customer_email)
@@ -92,56 +104,80 @@ def get_ai_response(
 ):
 
     try:
-        # Verify email if an order is pending
+                # Verify email if an order is pending
         if pending_order_number:
 
-            if message.strip().lower() in ["cancel", "cancel order lookup", "stop"]:
-                answer = "Order verification cancelled. How else can I help you?"
+            normalized_message = message.strip().lower()
+
+            # Cancel order verification
+            cancel_commands = [
+                "cancel",
+                "cancel order lookup",
+                "stop",
+                "forget it",
+                "never mind",
+                "nevermind",
+                "no thanks"
+            ]
+
+            if normalized_message in cancel_commands:
+                answer = (
+                    "Order verification cancelled. "
+                    "How else can I help you?"
+                )
                 save_conversation(message, answer)
                 return answer, None
 
             customer_email = message.strip()
 
+            # Check whether the customer wants to ask something else
             if not is_valid_email(customer_email):
-                answer = "Please enter a valid email address."
-                save_conversation(message, answer)
-                return answer, pending_order_number
 
-            # Verify customer email against database
-            order = get_order_by_email(
-                pending_order_number,
-                customer_email
-            )
+                if is_new_customer_request(message):
+                    # Leave order verification and process new request
+                    pending_order_number = None
 
-            if not order:
-                answer = (
-                    "The email address does not match this order. "
-                    "Please try again with the correct email address."
+                else:
+                    answer = "Please enter a valid email address."
+                    save_conversation(message, answer)
+                    return answer, pending_order_number
+
+            else:
+                # Verify customer email against database
+                order = get_order_by_email(
+                    pending_order_number,
+                    customer_email
                 )
+
+                if not order:
+                    answer = (
+                        "The email address does not match this order. "
+                        "Please try again with the correct email address."
+                    )
+                    save_conversation(message, answer)
+                    return answer, pending_order_number
+
+                # Email verified successfully
+                verified_order_message = (
+                    "The customer has successfully verified their identity "
+                    "using the registered email.\n"
+                    f"Order number: {pending_order_number}\n"
+                    f"Customer email: {customer_email}\n"
+                    "Retrieve both the order status and tracking information. "
+                    "Call check_order and get_tracking using the verified "
+                    "order number and customer email. "
+                    "Use only backend results. Do not invent details."
+                )
+
+                answer = run_gemini_agent(
+                    client=client,
+                    model=MODEL,
+                    user_message=verified_order_message,
+                    system_instruction=SYSTEM_PROMPT
+                )
+
                 save_conversation(message, answer)
-                return answer, pending_order_number
-
-            # Email verified successfully
-            verified_order_message = (
-                "The customer has successfully verified their identity "
-                "using the registered email.\n"
-                f"Order number: {pending_order_number}\n"
-                f"Customer email: {customer_email}\n"
-                "Retrieve both the order status and tracking information. "
-                "Call check_order and get_tracking using the verified "
-                "order number and customer email. "
-                "Use only backend results. Do not invent details."
-            )
-
-            answer = run_gemini_agent(
-                client=client,
-                model=MODEL,
-                user_message=verified_order_message,
-                system_instruction=SYSTEM_PROMPT
-            )
-
-            save_conversation(message, answer)
-            return answer, None
+                return answer, None
 
         # Detect order number
         order_number = extract_order_number(message)
