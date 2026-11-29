@@ -20,6 +20,9 @@ def create_database():
     connection.commit()
     connection.close()
 
+    # Initialize orders table as well
+    create_orders_table()
+
 
 def save_conversation(customer_message, ai_response):
 
@@ -126,6 +129,75 @@ def get_order_by_email(order_number, customer_email):
     connection.close()
 
     return order
+
+
+def cancel_order(order_number, customer_email):
+    connection = sqlite3.connect(DB_NAME)
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        SELECT status FROM orders
+        WHERE order_number = ?
+        AND customer_email = ?
+    """, (str(order_number), customer_email.strip().lower()))
+
+    order = cursor.fetchone()
+
+    if not order:
+        connection.close()
+        return "Order not found or email does not match."
+
+    if order[0] != "Processing":
+        connection.close()
+        return f"Cannot cancel order. Current status: {order[0]}"
+
+    cursor.execute("""
+        UPDATE orders
+        SET status = 'Cancelled'
+        WHERE order_number = ?
+        AND customer_email = ?
+        AND status = 'Processing'
+    """, (str(order_number), customer_email.strip().lower()))
+
+    connection.commit()
+    updated = cursor.rowcount
+    connection.close()
+
+    if updated == 1:
+        return f"Order #{order_number} has been cancelled successfully."
+
+    return "Order cancellation could not be completed."
+
+
+def update_order_status(order_number, new_status):
+    allowed_statuses = [
+        "Processing",
+        "Shipped",
+        "Delivered",
+        "Cancelled"
+    ]
+
+    if new_status not in allowed_statuses:
+        return "Invalid order status."
+
+    connection = sqlite3.connect(DB_NAME)
+    cursor = connection.cursor()
+
+    cursor.execute("""
+        UPDATE orders
+        SET status = ?
+        WHERE order_number = ?
+    """, (new_status, str(order_number)))
+
+    updated = cursor.rowcount
+
+    connection.commit()
+    connection.close()
+
+    if updated == 1:
+        return f"Order #{order_number} status updated to {new_status}."
+
+    return "Order not found."
 
 
 if __name__ == "__main__":

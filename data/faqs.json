@@ -18,5 +18,9 @@
     {
         "question": "How can I contact customer support?",
         "answer": "You can contact our support team at support@techstore.com."
+    },
+    {
+        "question": "How can I track my order?",
+        "answer": "You can check your order status by providing your order number and registered email address to our customer support assistant."
     }
 ]

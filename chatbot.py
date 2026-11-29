@@ -1,6 +1,7 @@
 import re
 import os
 
+from gemini_tools import run_gemini_agent
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
@@ -10,7 +11,7 @@ from database import (
     get_order_by_email,
     save_conversation,
 )
-from knowledge_base import search_faq
+from faq_service import search_faq
 from prompts import SYSTEM_PROMPT
 from ticket_manager import escalate_to_human, is_valid_email
 
@@ -38,14 +39,14 @@ def get_order_status(order_number, customer_email):
     order_number, email, status, tracking_number, estimated_delivery = order
 
     status_messages = {
-    "Processing": "Your order is being prepared.",
-    "Shipped": "Your order has been dispatched and is on its way.",
-    "Delivered": "Your order has been successfully delivered."
+        "Processing": "Your order is being prepared.",
+        "Shipped": "Your order has been dispatched and is on its way.",
+        "Delivered": "Your order has been successfully delivered."
     }
 
     status_description = status_messages.get(
-    status,
-    "Your order status has been updated."
+        status,
+        "Your order status has been updated."
     )
 
     answer = (
@@ -98,6 +99,7 @@ def get_ai_response(
                 answer = "Order verification cancelled. How else can I help you?"
                 save_conversation(message, answer)
                 return answer, None
+
             customer_email = message.strip()
 
             if not is_valid_email(customer_email):
@@ -105,6 +107,7 @@ def get_ai_response(
                 save_conversation(message, answer)
                 return answer, pending_order_number
 
+            # Verify customer email against database
             order = get_order_by_email(
                 pending_order_number,
                 customer_email
@@ -115,13 +118,26 @@ def get_ai_response(
                     "The email address does not match this order. "
                     "Please try again with the correct email address."
                 )
-
                 save_conversation(message, answer)
                 return answer, pending_order_number
 
-            answer = get_order_status(
-                pending_order_number,
-                customer_email
+            # Email verified successfully
+            verified_order_message = (
+                "The customer has successfully verified their identity "
+                "using the registered email.\n"
+                f"Order number: {pending_order_number}\n"
+                f"Customer email: {customer_email}\n"
+                "Retrieve both the order status and tracking information. "
+                "Call check_order and get_tracking using the verified "
+                "order number and customer email. "
+                "Use only backend results. Do not invent details."
+            )
+
+            answer = run_gemini_agent(
+                client=client,
+                model=MODEL,
+                user_message=verified_order_message,
+                system_instruction=SYSTEM_PROMPT
             )
 
             save_conversation(message, answer)
@@ -140,13 +156,15 @@ def get_ai_response(
             save_conversation(message, answer)
             return answer, order_number
 
-        # Search company FAQs
-        faq_answer = search_faq(message)
+        # Search company FAQs using semantic search
+        faq_result = search_faq(message)
 
-        if faq_answer:
-            answer = faq_answer
+        if faq_result:
+            answer = faq_result["answer"]
+
         else:
             active_chat = chat_session or chat
+
             response = active_chat.send_message(
                 f"""
                 Customer question: {message}
