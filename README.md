@@ -1,47 +1,176 @@
-# TechStore AI Customer Support Chatbot
+# 💬 TechStore AI Customer Support
 
-An AI-powered customer support application built with Python, Streamlit, and Google Gemini API. It helps customers get instant answers, check order information, and create support tickets while providing administrators with a dashboard to manage customer interactions.
+An AI-powered customer support chatbot built with **Python, Streamlit, and Google's Gemini API**. It helps customers get answers to frequently asked questions, check order status, track shipments, and request human support through support tickets.
 
-## Features
+The project combines **LLM function calling, semantic search, conversation management, and database integration** to provide a practical customer support experience.
 
-- **AI-Powered Chatbot:** Answers customer questions using Google Gemini.
-- **FAQ Support:** Provides information about shipping, returns, payment methods, and other common questions.
-- **Order Verification:** Retrieves order information after verifying customer details.
-- **Human Support Tickets:** Allows customers to submit support requests with email validation.
-- **Conversation History:** Saves customer conversations for future reference.
-- **Admin Dashboard:** Displays conversations, support tickets, and ticket statistics.
-- **Ticket Management:** Allows administrators to view and update ticket statuses.
+## 🚀 Features
 
-## Technologies Used
+### 🤖 AI Customer Support
+- Conversational AI assistant powered by Google's Gemini API.
+- Professional customer support responses.
+- Maintains conversation history during a session.
+- Uses a custom system prompt to guide AI behavior.
+- Handles questions about products, orders, payments, delivery, and returns.
 
-- Python
-- Google Gemini API
-- Streamlit
-- SQLite
-- JSON
-- python-dotenv
+### 🔍 Semantic FAQ Search
+- Uses Gemini embeddings for semantic similarity search.
+- Understands customer questions even when their wording differs from stored FAQs.
+- Retrieves relevant answers from the FAQ database.
+- Uses a similarity threshold to avoid returning unrelated answers.
 
-## Project Structure
+### ⚙️ Gemini Function Calling
+The AI assistant can select and execute backend functions when required.
+
+Available functions include:
+- `check_order` — verifies order information and retrieves order status.
+- `get_tracking` — retrieves shipment tracking information.
+- `get_shipping_policy` — provides shipping policy details.
+
+Backend functions handle actual database operations rather than allowing the AI to invent order information.
+
+### 📦 Order Management
+- Checks order status.
+- Verifies customer email before accessing private order information.
+- Retrieves tracking numbers when available.
+- Handles orders without tracking information.
+- Prevents unauthorized access to order details.
+
+### 🎫 Human Support Tickets
+- Customers can submit support requests.
+- Validates required fields and email addresses.
+- Stores support tickets in SQLite.
+- Generates ticket IDs for submitted requests.
+
+### 📊 Admin Dashboard
+- Displays customer conversations.
+- Provides support ticket records and statistics.
+- Shows open support tickets.
+- Allows ticket status management:
+  - Open
+  - In Progress
+  - Resolved
+
+### 🎨 Responsive Chatbot Interface
+- Professional Streamlit interface.
+- Responsive styling for desktop, tablet, and mobile screens.
+- Chat history and new conversation functionality.
+- Human support form in the sidebar.
+
+## 🛠️ Technologies Used
+
+| Technology | Purpose |
+|---|---|
+| Python | Core programming language |
+| Streamlit | Chatbot UI and admin dashboard |
+| Google Gemini API | AI responses and function calling |
+| Gemini Embeddings | Semantic FAQ search |
+| SQLite | Database management |
+| python-dotenv | Environment variable management |
+| JSON | FAQ data storage |
+| Git & GitHub | Version control and project hosting |
+
+## 🏗️ Project Architecture
+
+The application separates the user interface, AI logic, database operations, and backend tools.
+
+```text
+Customer
+   |
+   v
+Streamlit Chatbot (app.py)
+   |
+   v
+Chatbot Controller (chatbot.py)
+   |
+   +------------------------+
+   |                        |
+   v                        v
+Semantic FAQ Search     Gemini AI Agent
+(faq_service.py)        (gemini_tools.py)
+                            |
+                            v
+                       Function Calling
+                            |
+                  +---------+---------+
+                  |         |         |
+                  v         v         v
+               Check     Tracking   Shipping
+               Order     Details    Policy
+                  |         |         |
+                  +---------+---------+
+                            |
+                            v
+                       order_tools.py
+                            |
+                            v
+                       SQLite Database
+
+Human Support:
+Streamlit Form --> ticket_manager.py --> SQLite Database
+
+Admin Dashboard:
+admin.py --> Conversations and Support Tickets
+```
+
+## 📁 Project Structure
 
 ```text
 AI Customer Support/
-│
-├── data/
-│   └── faqs.json
 │
 ├── app.py
 ├── admin.py
 ├── chatbot.py
 ├── database.py
-├── knowledge_base.py
-├── prompts.py
 ├── ticket_manager.py
-├── requirements.txt
+├── prompts.py
+├── faq_service.py
+├── gemini_tools.py
+├── order_tools.py
+│
+├── data/
+│   └── faqs.json
+│
+├── tests/
+│   ├── __init__.py
+│   ├── test_faq_service.py
+│   ├── test_gemini_agent.py
+│   ├── test_gemini_tools.py
+│   └── test_order_tools.py
+│
+├── learning/
+│   ├── embeddings/
+│   ├── error-handling/
+│   ├── function-calling/
+│   ├── gemini-basics/
+│   ├── optimization/
+│   ├── safety/
+│   ├── schemas/
+│   └── streaming/
+│
+├── .env
 ├── .gitignore
-└── README.md
+├── README.md
+├── requirements.txt
+└── support.db
 ```
 
-## Installation and Setup
+**Main application files:**
+
+- `app.py` — Customer chatbot interface.
+- `admin.py` — Admin dashboard.
+- `chatbot.py` — Main conversation and AI response logic.
+- `database.py` — SQLite database initialization and data access.
+- `ticket_manager.py` — Support ticket creation and management.
+- `prompts.py` — Gemini system instructions.
+- `faq_service.py` — Semantic FAQ search using embeddings.
+- `gemini_tools.py` — Gemini function declarations and agent execution.
+- `order_tools.py` — Backend order and shipping functions.
+- `data/faqs.json` — Frequently asked questions and answers.
+
+The `learning/` directory contains practical Gemini API exercises, while `tests/` contains application test scripts.
+
+## ⚙️ Installation and Setup
 
 ### 1. Clone the Repository
 
@@ -49,22 +178,22 @@ AI Customer Support/
 git clone https://github.com/AhmadNawazTech/AI-Customer-Support.git
 ```
 
-### 2. Open the Project Folder
-
 ```bash
 cd AI-Customer-Support
 ```
 
-### 3. Create a Virtual Environment
+### 2. Create a Virtual Environment
 
 ```bash
-python -m venv venv
+py -3.13 -m venv venv
 ```
 
-Activate it on Windows:
+### 3. Activate the Environment
+
+For Git Bash:
 
 ```bash
-venv\Scripts\activate
+source venv/Scripts/activate
 ```
 
 ### 4. Install Dependencies
@@ -79,13 +208,14 @@ Create a `.env` file in the project root:
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=your_supported_gemini_model
 ```
 
-Replace the placeholder with your Google Gemini API key.
+Replace the example values with your actual Gemini API credentials and supported model.
 
 **Important:** Never upload your `.env` file or expose your API key publicly.
 
-### 6. Run the Customer Support Application
+### 6. Run the Customer Chatbot
 
 ```bash
 streamlit run app.py
@@ -93,25 +223,76 @@ streamlit run app.py
 
 ### 7. Run the Admin Dashboard
 
-Open another terminal and run:
+Open another terminal, activate the same virtual environment, and run:
 
 ```bash
 streamlit run admin.py
 ```
 
-## Learning Outcomes
+## 🧪 Running Tests
 
-Through this project, I gained practical experience with:
+Run the test modules from the project root:
 
-- Integrating an LLM using the Google Gemini API.
-- Building conversational AI applications.
-- Designing prompts for customer support tasks.
-- Managing customer conversations and support tickets.
-- Working with databases and structured data.
-- Developing interactive applications with Streamlit.
+```bash
+py -m tests.test_order_tools
+```
 
-## Author
+```bash
+py -m tests.test_gemini_tools
+```
+
+```bash
+py -m tests.test_gemini_agent
+```
+
+```bash
+py -m tests.test_faq_service
+```
+
+These tests cover order operations, Gemini tools, agent behavior, and semantic FAQ search.
+
+## 🔐 Security and Data Handling
+
+- API credentials are stored in environment variables.
+- Customer email verification is required before retrieving private order information.
+- Order information is retrieved through backend functions.
+- The AI assistant is instructed not to invent order details or company policies.
+- SQLite stores application conversations, orders, and support tickets.
+
+**Deployment note:** The current admin dashboard is intended for local development and demonstration. Add authentication and appropriate access controls before exposing administrative functionality publicly.
+
+## 🎯 Project Goals
+
+This project was developed to gain practical experience with:
+
+- Gemini API integration.
+- Large Language Model (LLM) applications.
+- Function calling and tool execution.
+- Semantic search and embeddings.
+- Prompt engineering.
+- Backend and database integration.
+- AI-powered customer support workflows.
+- Streamlit application development.
+- Testing and project organization.
+
+## 🔮 Future Improvements
+
+- User authentication and role-based access control.
+- Persistent conversation history for individual customers.
+- More advanced product and inventory integrations.
+- Improved analytics and reporting.
+- Production database deployment.
+- More comprehensive automated testing.
+- Deployment to a cloud hosting platform.
+
+## 👨‍💻 Developer
 
 **Ahmad Nawaz**
 
-GitHub: [AhmadNawazTech](https://github.com/AhmadNawazTech)
+Full-Stack Developer | AI Application Developer
+
+- GitHub: https://github.com/AhmadNawazTech
+
+---
+
+*Built as a practical AI application to explore real-world customer support automation using Python and Google's Gemini API.*
