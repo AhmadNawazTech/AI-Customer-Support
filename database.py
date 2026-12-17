@@ -81,6 +81,7 @@ def create_orders_table():
         ("5", "ahmad@gmail.com", "Shipped", "TRK1005", "2026-11-28"),
         ("6", "ali@gmail.com", "Processing", None, "2026-11-30"),
         ("7", "customer@gmail.com", "Delivered", "TRK1007", "2026-11-24"),
+        ("105", "demo.customer@example.com", "Shipped","TRK-DEMO-105", "2026-12-23"),
     ]
 
     cursor.executemany(
