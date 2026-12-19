@@ -1,124 +1,87 @@
-import sqlite3
-import re
+"""Support-ticket data operations shared by the customer app and dashboard."""
 
-DB_NAME = "support.db"
+import re
+from datetime import datetime, timedelta, timezone
+
+from database import db_connection, execute_sql, initialize_database, is_postgresql
 
 
 def create_ticket_table():
-
-    connection = sqlite3.connect(DB_NAME)
-    cursor = connection.cursor()
-
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS tickets (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            customer_name TEXT NOT NULL,
-            customer_email TEXT NOT NULL,
-            issue TEXT NOT NULL,
-            status TEXT DEFAULT 'Open',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-
-    connection.commit()
-    connection.close()
+    """Backward-compatible name; core initialization creates the ticket table."""
+    initialize_database()
 
 
 def create_ticket(name, email, issue):
-
-    connection = sqlite3.connect(DB_NAME)
-    cursor = connection.cursor()
-
-    cursor.execute("""
-        INSERT INTO tickets (
-            customer_name,
-            customer_email,
-            issue
-        )
-        VALUES (?, ?, ?)
-    """, (name, email, issue))
-
-    ticket_id = cursor.lastrowid
-
-    connection.commit()
-    connection.close()
-
-    return ticket_id
+    initialize_database()
+    with db_connection() as connection:
+        cursor = connection.cursor()
+        sql = """INSERT INTO tickets (customer_name, customer_email, issue)
+                 VALUES (?, ?, ?)"""
+        if is_postgresql():
+            execute_sql(cursor, sql + " RETURNING id", (name.strip(), email.strip().lower(), issue.strip()))
+            ticket_id = cursor.fetchone()[0]
+        else:
+            execute_sql(cursor, sql, (name.strip(), email.strip().lower(), issue.strip()))
+            ticket_id = cursor.lastrowid
+        return ticket_id
 
 
 def is_valid_email(email):
-
     pattern = r"^[\w.+-]+@[\w-]+\.[\w.-]+$"
-
-    return re.match(pattern, email) is not None
+    return re.match(pattern, email.strip()) is not None
 
 
 def get_tickets():
-
-    connection = sqlite3.connect(DB_NAME)
-    cursor = connection.cursor()
-
-    cursor.execute("""
-        SELECT * FROM tickets
-        ORDER BY id DESC
-    """)
-
-    tickets = cursor.fetchall()
-
-    connection.close()
-
-    return tickets
+    initialize_database()
+    with db_connection() as connection:
+        cursor = connection.cursor()
+        cursor.execute(
+            """SELECT id, customer_name, customer_email, issue, status,
+                      created_at, assigned_to, resolved_at
+               FROM tickets ORDER BY id DESC"""
+        )
+        return cursor.fetchall()
 
 
 def update_ticket_status(ticket_id, new_status):
-
-    allowed_statuses = ["Open", "In Progress", "Resolved"]
-
+    allowed_statuses = {"Open", "In Progress", "Resolved"}
     if new_status not in allowed_statuses:
         raise ValueError("Invalid ticket status")
 
-    connection = sqlite3.connect(DB_NAME)
-    cursor = connection.cursor()
+    now = datetime.now(timezone.utc)
+    if is_postgresql():
+        resolved_at = now if new_status == "Resolved" else None
+        expires_at = now + timedelta(days=365) if new_status == "Resolved" else None
+    else:
+        resolved_at = now.isoformat() if new_status == "Resolved" else None
+        expires_at = (now + timedelta(days=365)).isoformat() if new_status == "Resolved" else None
 
-    cursor.execute("""
-        UPDATE tickets
-        SET status = ?
-        WHERE id = ?
-    """, (new_status, ticket_id))
-
-    connection.commit()
-
-    updated = cursor.rowcount
-
-    connection.close()
-
-    return updated > 0
+    initialize_database()
+    with db_connection() as connection:
+        cursor = connection.cursor()
+        execute_sql(
+            cursor,
+            """UPDATE tickets
+               SET status = ?, resolved_at = ?, expires_at = ?
+               WHERE id = ?""",
+            (new_status, resolved_at, expires_at, ticket_id),
+        )
+        return cursor.rowcount > 0
 
 
 def escalate_to_human(name, email, issue):
-
-    create_ticket_table()
-
-    ticket_id = create_ticket(
-        name,
-        email,
-        issue
-    )
-
+    ticket_id = create_ticket(name, email, issue)
     return (
         f"Your support ticket has been created successfully. "
         f"Your ticket ID is #{ticket_id}. "
-        f"Our support team will review your issue."
+        "Our support team will review your issue."
     )
-
 
 
 if __name__ == "__main__":
-
     message = escalate_to_human(
-        "Ahmad",
-        "ahmad@example.com",
-        "My order has not arrived."
+        "Demo Customer",
+        "demo.customer@example.com",
+        "My demo order has not arrived.",
     )
-
     print(message)

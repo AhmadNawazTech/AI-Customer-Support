@@ -261,6 +261,19 @@ These tests cover order operations, Gemini tools, agent behavior, and semantic F
 
 **Deployment note:** The current admin dashboard is intended for local development and demonstration. Add authentication and appropriate access controls before exposing administrative functionality publicly.
 
+
+## Database backends (upgrade in progress)
+
+The upgrade branch supports **SQLite for local development** and **Neon PostgreSQL for hosted deployment**. Set `DATABASE_URL` to a PostgreSQL connection string to select PostgreSQL; otherwise the application uses `SQLITE_DB_PATH` (default: `support.db`).
+
+- Run `pip install -r requirements.txt` to install the PostgreSQL driver as well as the existing application dependencies.
+- Copy `.env.example` to `.env` for local development.
+- For Streamlit Community Cloud, configure `DATABASE_URL`, `GEMINI_API_KEY`, and `GEMINI_MODEL` in the app's Secrets settings.
+- Schema initialization is idempotent and adds the new conversation and ticket columns to an existing SQLite database without deleting its rows.
+- Demo orders seed automatically in SQLite by default. PostgreSQL demo seeding is disabled unless `SEED_DEMO_DATA=true` is explicitly set.
+
+See [`docs/DATABASE_SETUP.md`](docs/DATABASE_SETUP.md) for configuration, migration limits, retention behavior, and tests. This upgrade branch is still under development; the full production feature set has not yet been implemented or verified.
+
 ## 🎯 Project Goals
 
 This project was developed to gain practical experience with:
