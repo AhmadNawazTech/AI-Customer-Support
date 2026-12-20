@@ -860,9 +860,9 @@ if is_admin:
             ):
                 st.session_state.pop("agent_reset_credentials", None)
                 st.rerun()
-    if not is_admin:
-        st.markdown("#### My Assigned Tickets")
-        render_ticket_workspace()
+if not is_admin:
+    st.markdown("#### My Assigned Tickets")
+    render_ticket_workspace()
 
 st.divider()
 st.markdown(
