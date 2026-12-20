@@ -1,27 +1,46 @@
-import os
-import secrets
+"""Authenticated TechStore support dashboard with admin/agent RBAC."""
+
+import logging
 
 import streamlit as st
 from dotenv import load_dotenv
 
 load_dotenv()
 
-from database import get_conversations
-from ticket_manager import get_tickets, update_ticket_status
+from auth import (
+    authenticate_staff,
+    bootstrap_admin_from_secrets,
+    create_agent_account,
+    generate_agent_temporary_password,
+    get_staff_profile,
+    list_staff_agents,
+    set_agent_active,
+    set_own_password,
+    validate_new_password,
+)
+from database import create_database, get_conversations
+from ticket_manager import assign_ticket, get_tickets, update_ticket_status
 
 
-# ------------------------------------------------------------
-# PAGE CONFIGURATION
-# ------------------------------------------------------------
 st.set_page_config(
-    page_title="TechStore Admin Dashboard",
+    page_title="TechStore Support Dashboard",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD")
 STATUS_OPTIONS = ["Open", "In Progress", "Resolved"]
+logger = logging.getLogger(__name__)
+
+try:
+    create_database()
+    bootstrap_status = bootstrap_admin_from_secrets()
+except Exception as exc:
+    logger.exception("Staff authentication initialization failed")
+    bootstrap_status = "error"
+    startup_error = str(exc)
+else:
+    startup_error = None
 
 
 # ------------------------------------------------------------
@@ -440,33 +459,20 @@ def render_status_bar(label, count, total, fill_class):
 
 
 # ------------------------------------------------------------
-# ADMIN LOGIN
+# AUTHENTICATION
 # ------------------------------------------------------------
-if not ADMIN_PASSWORD:
-    st.markdown(
-        """
-        <div class="login-wrap">
-            <div class="login-heading">
-                <div class="login-mark">🔒</div>
-                <h1>Admin setup required</h1>
-                <p>Add ADMIN_PASSWORD to your .env file to enable dashboard access.</p>
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-    st.stop()
+def clear_staff_session():
+    st.session_state.pop("staff_user_id", None)
+    st.session_state.pop("new_agent_credentials", None)
+    st.session_state.pop("agent_reset_credentials", None)
+    st.rerun()
 
-if "admin_authenticated" not in st.session_state:
-    st.session_state.admin_authenticated = False
 
-if not st.session_state.admin_authenticated:
-    # Hide the empty navigation rail on the login screen.
+def render_login():
     st.markdown(
         "<style>[data-testid='stSidebar'] {display: none !important;}</style>",
         unsafe_allow_html=True,
     )
-
     left_space, login_col, right_space = st.columns([1, 1.15, 1])
     with login_col:
         st.markdown(
@@ -474,36 +480,81 @@ if not st.session_state.admin_authenticated:
             <div class="login-wrap">
                 <div class="login-heading">
                     <div class="login-mark">🔐</div>
-                    <h1>Welcome back</h1>
+                    <h1>Staff sign in</h1>
                     <p>Sign in to manage TechStore customer support.</p>
                 </div>
             </div>
             """,
             unsafe_allow_html=True,
         )
-
-        with st.form("admin_login_form", clear_on_submit=False):
-            st.markdown("**Administrator password**")
-            password = st.text_input(
-                "Admin password",
-                type="password",
-                placeholder="Enter your admin password",
-                label_visibility="collapsed",
+        if bootstrap_status == "error":
+            st.error(f"Authentication setup failed: {startup_error}")
+            st.stop()
+        if bootstrap_status == "missing_configuration" and not st.session_state.get("staff_user_id"):
+            st.warning(
+                "The first administrator has not been created. Configure "
+                "STAFF_BOOTSTRAP_EMAIL, STAFF_BOOTSTRAP_NAME, and "
+                "STAFF_BOOTSTRAP_PASSWORD in your local .env or Streamlit Secrets."
             )
+
+        with st.form("staff_login_form", clear_on_submit=True):
+            email = st.text_input("Staff email", placeholder="staff@example.com")
+            password = st.text_input("Password", type="password")
             submitted = st.form_submit_button("Sign in", use_container_width=True)
 
         st.markdown(
-            '<div class="login-footnote">🔒 Secure administrator access · TechStore</div>',
+            '<div class="login-footnote">🔒 Individual staff accounts · TechStore</div>',
             unsafe_allow_html=True,
         )
+        if submitted:
+            staff = authenticate_staff(email, password)
+            if staff:
+                st.session_state.staff_user_id = staff["id"]
+                st.rerun()
+            else:
+                st.error("Email or password is incorrect, or this account is inactive.")
 
+
+if "staff_user_id" not in st.session_state:
+    render_login()
+    st.stop()
+
+current_staff = get_staff_profile(st.session_state.staff_user_id)
+if not current_staff or not current_staff["is_active"]:
+    st.error("This staff account is inactive or no longer exists. Please sign in again.")
+    clear_staff_session()
+
+if current_staff["must_change_password"]:
+    st.markdown(
+        """
+        <div class="login-wrap">
+            <div class="login-heading">
+                <div class="login-mark">🔑</div>
+                <h1>Change your temporary password</h1>
+                <p>You must choose a new password before accessing the dashboard.</p>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    with st.form("mandatory_password_change", clear_on_submit=True):
+        new_password = st.text_input("New password", type="password")
+        confirm_password = st.text_input("Confirm new password", type="password")
+        submitted = st.form_submit_button("Save new password", use_container_width=True)
     if submitted:
-        if secrets.compare_digest(password, ADMIN_PASSWORD):
-            st.session_state.admin_authenticated = True
-            st.rerun()
+        if new_password != confirm_password:
+            st.error("The passwords do not match.")
         else:
-            st.error("Incorrect password. Please try again.")
-
+            try:
+                validate_new_password(new_password)
+                set_own_password(current_staff["id"], new_password)
+                st.success("Password updated. Your account is ready.")
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+            except Exception:
+                logger.exception("Could not update staff password")
+                st.error("Could not update your password. Please try again.")
     st.stop()
 
 
@@ -515,123 +566,62 @@ with st.sidebar:
     st.markdown('<div class="sidebar-subtitle">Support administration</div>', unsafe_allow_html=True)
     st.divider()
     st.caption("SIGNED IN AS")
-    st.markdown("**Administrator**")
-
+    st.markdown(f"**{current_staff['full_name']}**")
+    st.caption(f"{current_staff['email']} · {'Administrator' if current_staff['role'] == 'admin' else 'Support Agent'}")
     st.write("")
     if st.button("↻  Refresh dashboard", use_container_width=True):
         st.rerun()
-
     if st.button("Sign out", use_container_width=True):
-        st.session_state.admin_authenticated = False
-        st.rerun()
-
+        clear_staff_session()
     st.divider()
     st.markdown(
-        '<div class="sidebar-note">Manage support requests and review customer conversations from one place.</div>',
+        '<div class="sidebar-note">Your access is limited by your staff role and ticket assignments.</div>',
         unsafe_allow_html=True,
     )
 
 
 # ------------------------------------------------------------
-# LOAD DASHBOARD DATA
+# LOAD AUTHORIZED DATA
 # ------------------------------------------------------------
+is_admin = current_staff["role"] == "admin"
 try:
-    conversations = get_conversations() or []
-    tickets = get_tickets() or []
+    tickets = get_tickets(current_staff["id"]) or []
+    conversations = get_conversations() or [] if is_admin else []
+    agents = list_staff_agents(current_staff["id"]) if is_admin else []
 except Exception:
-    st.error("The dashboard could not load data. Check the database connection and try refreshing.")
+    logger.exception("Dashboard data loading failed")
+    st.error("The dashboard could not load data. Check the database connection and your access.")
     st.stop()
 
 open_tickets = sum(1 for ticket in tickets if cell(ticket, 4) == "Open")
 in_progress_tickets = sum(1 for ticket in tickets if cell(ticket, 4) == "In Progress")
 resolved_tickets = sum(1 for ticket in tickets if cell(ticket, 4) == "Resolved")
 
-
-# ------------------------------------------------------------
-# DASHBOARD HEADER
-# ------------------------------------------------------------
 st.markdown(
     """
     <div class="admin-hero">
         <div class="admin-kicker">CUSTOMER OPERATIONS</div>
-        <h1>TechStore Admin Dashboard</h1>
-        <p>Monitor support activity, manage tickets, and review customer conversations.</p>
+        <h1>TechStore Support Dashboard</h1>
+        <p>Manage customer support with role-based access and secure ticket assignment.</p>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-
-# ------------------------------------------------------------
-# KPI CARDS
-# ------------------------------------------------------------
 metric_cols = st.columns(4)
-metric_cols[0].metric("Total conversations", len(conversations))
-metric_cols[1].metric("Total tickets", len(tickets))
-metric_cols[2].metric("Open tickets", open_tickets)
+metric_cols[0].metric("Tickets you can access", len(tickets))
+metric_cols[1].metric("Open tickets", open_tickets)
+metric_cols[2].metric("In progress", in_progress_tickets)
 metric_cols[3].metric("Resolved tickets", resolved_tickets)
 
-st.write("")
-
 
 # ------------------------------------------------------------
-# DASHBOARD TABS
+# TICKET WORKSPACE
 # ------------------------------------------------------------
-overview_tab, tickets_tab, conversations_tab = st.tabs(
-    ["Overview", "Support tickets", "Conversations"]
-)
-
-with overview_tab:
-    st.markdown('<div class="section-title">Support overview</div>', unsafe_allow_html=True)
-    st.markdown(
-        '<div class="section-subtitle">Current ticket distribution and support workload.</div>',
-        unsafe_allow_html=True,
-    )
-
-    chart_col, summary_col = st.columns([1.2, 1])
-
-    with chart_col:
-        st.markdown("#### Ticket status")
-        total_tickets = len(tickets)
-        render_status_bar("Open", open_tickets, total_tickets, "fill-open")
-        render_status_bar("In progress", in_progress_tickets, total_tickets, "fill-progress")
-        render_status_bar("Resolved", resolved_tickets, total_tickets, "fill-resolved")
-
-    with summary_col:
-        st.markdown("#### Workspace summary")
-        st.markdown(
-            f"""
-            <div class="status-card">
-                <div class="status-topline"><span>Customer conversations</span><span class="status-count">{len(conversations)}</span></div>
-                <div style="color:#a9a9a9;font-size:0.82rem;">Saved conversation records</div>
-            </div>
-            <div class="status-card">
-                <div class="status-topline"><span>Tickets needing attention</span><span class="status-count">{open_tickets + in_progress_tickets}</span></div>
-                <div style="color:#a9a9a9;font-size:0.82rem;">Open or in-progress requests</div>
-            </div>
-            <div class="status-card">
-                <div class="status-topline"><span>Resolved tickets</span><span class="status-count">{resolved_tickets}</span></div>
-                <div style="color:#a9a9a9;font-size:0.82rem;">Requests marked as resolved</div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-
-with tickets_tab:
-    st.markdown('<div class="section-title">Support tickets</div>', unsafe_allow_html=True)
-    st.markdown(
-        '<div class="section-subtitle">Review customer issues and update their progress.</div>',
-        unsafe_allow_html=True,
-    )
-
+def render_ticket_workspace():
     filter_col, search_col = st.columns([1, 2])
     with filter_col:
-        status_filter = st.selectbox(
-            "Filter by status",
-            ["All", *STATUS_OPTIONS],
-            key="ticket_status_filter",
-        )
+        status_filter = st.selectbox("Filter by status", ["All", *STATUS_OPTIONS], key="ticket_status_filter")
     with search_col:
         ticket_search = st.text_input(
             "Search tickets",
@@ -639,106 +629,241 @@ with tickets_tab:
             key="ticket_search",
         )
 
-    filtered_tickets = []
+    filtered = []
     for ticket in tickets:
         ticket_status = str(cell(ticket, 4, ""))
-        searchable_text = " ".join(
-            str(cell(ticket, index, "")) for index in range(6)
-        ).casefold()
-        matches_status = status_filter == "All" or ticket_status == status_filter
-        matches_search = ticket_search.strip().casefold() in searchable_text
-        if matches_status and matches_search:
-            filtered_tickets.append(ticket)
+        searchable = " ".join(str(cell(ticket, index, "")) for index in range(9)).casefold()
+        if (status_filter == "All" or ticket_status == status_filter) and ticket_search.strip().casefold() in searchable:
+            filtered.append(ticket)
 
-    st.caption(f"Showing {len(filtered_tickets)} of {len(tickets)} ticket(s)")
+    st.caption(f"Showing {len(filtered)} of {len(tickets)} accessible ticket(s)")
+    if not filtered:
+        show_empty_state("No tickets match your filters.")
+        return
 
-    if filtered_tickets:
-        for ticket in filtered_tickets:
-            ticket_id = cell(ticket, 0, "N/A")
-            customer_name = cell(ticket, 1, "Unknown customer")
-            email = cell(ticket, 2, "Not provided")
-            issue = cell(ticket, 3, "No issue description provided")
-            current_status = str(cell(ticket, 4, "Open"))
-            created_at = cell(ticket, 5, "Not available")
-            selected_status = current_status if current_status in STATUS_OPTIONS else "Open"
+    agent_labels = {row[0]: f"{row[2]} ({row[1]})" for row in agents if bool(row[3])}
+    assignment_options = [0, *agent_labels.keys()]
 
-            with st.expander(f"Ticket #{ticket_id}  ·  {customer_name}  ·  {current_status}"):
-                detail_col, status_col = st.columns([1.6, 1])
+    for ticket in filtered:
+        ticket_id = cell(ticket, 0, "N/A")
+        customer_name = cell(ticket, 1, "Unknown customer")
+        email = cell(ticket, 2, "Not provided")
+        issue = cell(ticket, 3, "No issue description provided")
+        current_status = str(cell(ticket, 4, "Open"))
+        created_at = cell(ticket, 5, "Not available")
+        assigned_to = cell(ticket, 6, None)
+        assigned_agent = cell(ticket, 8, "Unassigned") or "Unassigned"
 
-                with detail_col:
-                    st.markdown("**Customer**")
-                    st.write(customer_name)
-                    st.markdown("**Email**")
-                    st.write(email)
-                    st.markdown("**Issue description**")
-                    st.write(issue)
-                    st.caption(f"Created: {created_at}")
+        with st.expander(f"Ticket #{ticket_id} · {customer_name} · {current_status}"):
+            detail_col, control_col = st.columns([1.5, 1])
+            with detail_col:
+                st.markdown("**Customer**")
+                st.write(customer_name)
+                st.markdown("**Email**")
+                st.write(email)
+                st.markdown("**Issue description**")
+                st.write(issue)
+                st.caption(f"Created: {created_at}")
+                st.caption(f"Assigned to: {assigned_agent}")
 
-                with status_col:
-                    st.markdown("**Ticket status**")
-                    new_status = st.selectbox(
-                        "Update status",
-                        STATUS_OPTIONS,
-                        index=STATUS_OPTIONS.index(selected_status),
-                        key=f"status_{ticket_id}",
-                        label_visibility="collapsed",
-                    )
-
-                    if st.button("Save status", key=f"save_{ticket_id}", use_container_width=True):
-                        try:
-                            update_ticket_status(ticket_id, new_status)
+            with control_col:
+                new_status = st.selectbox(
+                    "Ticket status",
+                    STATUS_OPTIONS,
+                    index=STATUS_OPTIONS.index(current_status) if current_status in STATUS_OPTIONS else 0,
+                    key=f"ticket_status_{ticket_id}",
+                )
+                if st.button("Save status", key=f"save_status_{ticket_id}", use_container_width=True):
+                    try:
+                        updated = update_ticket_status(ticket_id, new_status, current_staff["id"])
+                        if updated:
                             st.success("Ticket status updated.")
                             st.rerun()
-                        except Exception:
-                            st.error("Could not update this ticket. Please try again.")
-    else:
-        show_empty_state("No tickets match the selected filters.")
+                        else:
+                            st.error("You do not have permission to update this ticket.")
+                    except Exception:
+                        logger.exception("Ticket status update failed")
+                        st.error("Could not update the ticket. Please try again.")
 
+                if is_admin:
+                    selected_agent = st.selectbox(
+                        "Assign to support agent",
+                        assignment_options,
+                        index=assignment_options.index(assigned_to if assigned_to in agent_labels else 0),
+                        format_func=lambda value: "Unassigned" if value == 0 else agent_labels.get(value, "Unavailable agent"),
+                        key=f"ticket_assignee_{ticket_id}",
+                    )
+                    if st.button("Save assignment", key=f"save_assignment_{ticket_id}", use_container_width=True):
+                        try:
+                            changed = assign_ticket(ticket_id, None if selected_agent == 0 else selected_agent, current_staff["id"])
+                            if changed:
+                                st.success("Ticket assignment updated.")
+                                st.rerun()
+                            else:
+                                st.error("Ticket was not found.")
+                        except Exception as exc:
+                            st.error(str(exc))
 
-with conversations_tab:
-    st.markdown('<div class="section-title">Customer conversations</div>', unsafe_allow_html=True)
-    st.markdown(
-        '<div class="section-subtitle">Search and review conversation records saved by TechStore.</div>',
-        unsafe_allow_html=True,
+# ------------------------------------------------------------
+# ROLE-SPECIFIC DASHBOARD
+# ------------------------------------------------------------
+if is_admin:
+    overview_tab, tickets_tab, conversations_tab, staff_tab = st.tabs(
+        ["Overview", "Support tickets", "Conversations", "Staff management"]
     )
+    with overview_tab:
+        st.markdown("#### Support overview")
+        chart_col, summary_col = st.columns([1.2, 1])
+        with chart_col:
+            st.markdown("#### Ticket status")
+            total_tickets = len(tickets)
+            render_status_bar("Open", open_tickets, total_tickets, "fill-open")
+            render_status_bar("In progress", in_progress_tickets, total_tickets, "fill-progress")
+            render_status_bar("Resolved", resolved_tickets, total_tickets, "fill-resolved")
+        with summary_col:
+            st.markdown("#### Workspace summary")
+            st.metric("Customer conversation records", len(conversations))
+            st.metric("Unassigned tickets", sum(1 for ticket in tickets if cell(ticket, 6) is None))
+            st.metric("Active support agents", sum(1 for agent in agents if bool(agent[3])))
 
-    conversation_search = st.text_input(
-        "Search conversations",
-        placeholder="Search by customer or saved AI response...",
-        key="conversation_search",
-    )
+    with tickets_tab:
+        st.markdown("#### All support tickets")
+        render_ticket_workspace()
 
-    filtered_conversations = []
-    for conversation in conversations:
-        customer = str(cell(conversation, 1, ""))
-        ai_response = str(cell(conversation, 2, ""))
-        searchable_text = f"{customer} {ai_response}".casefold()
-        if conversation_search.strip().casefold() in searchable_text:
-            filtered_conversations.append(conversation)
+    with conversations_tab:
+        st.markdown("#### Customer conversations")
+        conversation_search = st.text_input(
+            "Search conversations",
+            placeholder="Search by customer message or AI response...",
+            key="conversation_search",
+        )
+        filtered_conversations = [
+            item for item in conversations
+            if conversation_search.strip().casefold() in f"{cell(item, 1, '')} {cell(item, 2, '')}".casefold()
+        ]
+        st.caption(f"Showing {len(filtered_conversations)} of {len(conversations)} conversation record(s)")
+        if filtered_conversations:
+            for conversation in filtered_conversations:
+                with st.expander(f"Conversation #{cell(conversation, 0, 'N/A')} · {cell(conversation, 3, 'Date unavailable')}"):
+                    st.markdown("**Customer message**")
+                    st.write(cell(conversation, 1, ""))
+                    st.markdown("**Assistant response**")
+                    st.write(cell(conversation, 2, ""))
+        else:
+            show_empty_state("No conversations match your search.")
 
-    st.caption(
-        f"Showing {len(filtered_conversations)} of {len(conversations)} conversation record(s)"
-    )
+    with staff_tab:
+        st.markdown("#### Create a support-agent account")
+        st.caption("New agents receive a temporary password and must change it at first sign-in.")
+        with st.form("create_agent_form", clear_on_submit=True):
+            agent_name = st.text_input("Staff member name", placeholder="Alex Morgan")
+            agent_email = st.text_input("Staff email", placeholder="agent@example.com")
+            create_submitted = st.form_submit_button("Create support-agent account", use_container_width=True)
+        if create_submitted:
+            try:
+                credentials = create_agent_account(current_staff["id"], agent_email, agent_name)
+                st.session_state.new_agent_credentials = credentials
+                st.success(f"Account created for {credentials['email']}.")
+            except Exception as exc:
+                st.error(str(exc))
 
-    if filtered_conversations:
-        for conversation in filtered_conversations:
-            conversation_id = cell(conversation, 0, "N/A")
-            customer = cell(conversation, 1, "Unknown customer")
-            ai_response = cell(conversation, 2, "No response saved")
-            conversation_date = cell(conversation, 3, "Not available")
+        credentials = st.session_state.get("new_agent_credentials")
+        if credentials:
+            st.warning("Copy this temporary password now and deliver it securely to the staff member. It is shown only in this admin session.")
+            st.code(credentials["temporary_password"])
+            st.caption(f"Account: {credentials['full_name']} · {credentials['email']}")
+            if st.button("I have copied the temporary password", key="ack_temp_password"):
+                st.session_state.pop("new_agent_credentials", None)
+                st.rerun()
 
-            with st.expander(f"Conversation #{conversation_id}  ·  {customer}"):
-                st.markdown("**Customer**")
-                st.write(customer)
-                st.markdown("**Saved AI response**")
-                st.write(ai_response)
-                st.caption(f"Date: {conversation_date}")
-    else:
-        show_empty_state("No conversations match your search.")
+
+        st.divider()
+        st.markdown("#### Existing support agents")
+
+        try:
+            current_agents = list_staff_agents(current_staff["id"])
+
+            if current_agents:
+                for agent in current_agents:
+                    agent_id, email, name, active, created_at = agent
+
+                    item_col, reset_col, action_col = st.columns([2.5, 1.5, 1])
+
+                    with item_col:
+                        st.write(f"**{name}** · {email}")
+                        st.caption(
+                            f"{'Active' if bool(active) else 'Inactive'} · Created {created_at}"
+                        )
+
+                    with reset_col:
+                        if st.button(
+                            "Generate password",
+                            key=f"generate_agent_password_{agent_id}",
+                            use_container_width=True,
+                        ):
+                            try:
+                                credentials = generate_agent_temporary_password(
+                                    current_staff["id"], agent_id
+                                )
+
+                                if credentials:
+                                    st.session_state["agent_reset_credentials"] = {
+                                        "agent_id": agent_id,
+                                        "email": email,
+                                        "name": name,
+                                        "temporary_password": credentials["temporary_password"],
+                                    }
+                                    st.success("New temporary password generated.")
+                                else:
+                                    st.error("Could not reset this agent's password.")
+
+                            except Exception as exc:
+                                st.error(str(exc))
+
+                    with action_col:
+                        button_label = "Deactivate" if bool(active) else "Reactivate"
+
+                        if st.button(
+                            button_label,
+                            key=f"toggle_agent_{agent_id}",
+                        ):
+                            set_agent_active(
+                                current_staff["id"], agent_id, not bool(active)
+                            )
+                            st.rerun()
+
+            else:
+                show_empty_state(
+                    "No support-agent accounts have been created yet."
+                )
+
+        except Exception:
+            logger.exception("Could not load staff accounts")
+            st.error("Could not load staff accounts.")
+
+        reset_credentials = st.session_state.get("agent_reset_credentials")
+
+        if reset_credentials:
+            st.divider()
+            st.warning(
+                "Copy this temporary password and send it securely to the agent. "
+                "It will be hidden after you acknowledge copying it."
+            )
+            st.caption(
+                f"Agent: {reset_credentials['name']} · {reset_credentials['email']}"
+            )
+            st.code(reset_credentials["temporary_password"])
+
+            if st.button(
+                "I have copied the password",
+                key="ack_agent_reset_password",
+            ):
+                st.session_state.pop("agent_reset_credentials", None)
+                st.rerun()
 
 
 st.divider()
 st.markdown(
-    '<div class="footer-note">TechStore Admin · Customer support operations</div>',
+    '<div class="footer-note">TechStore Support · Access controlled by staff role</div>',
     unsafe_allow_html=True,
 )

@@ -7,25 +7,24 @@ import os
 import sqlite3
 import tempfile
 import unittest
-from contextlib import contextmanager
 from pathlib import Path
 
 import database
 import ticket_manager
 from order_tools import check_order, get_tracking
+from contextlib import contextmanager
 
 
 @contextmanager
-def closed_sqlite_connection(path):
-    """Open a SQLite connection and always close it after the test block.
-
-    sqlite3.Connection's context manager commits/rolls back; it does not close
-    the connection. Explicit closure is required before Windows can remove the
-    TemporaryDirectory containing the database file.
-    """
+def sqlite_connection(path):
+    """Open a SQLite connection and always close it after use."""
     connection = sqlite3.connect(path)
     try:
         yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
     finally:
         connection.close()
 
@@ -57,11 +56,11 @@ class DatabaseLayerTests(unittest.TestCase):
     def test_database_initialization_is_idempotent(self):
         database.create_database()
         database.create_database()
-        with closed_sqlite_connection(self.db_path) as connection:
+        with sqlite_connection(self.db_path) as connection:
             versions = connection.execute(
                 "SELECT version FROM schema_migrations"
             ).fetchall()
-        self.assertEqual(versions, [(database.SCHEMA_VERSION,)])
+            self.assertEqual(versions, [(database.SCHEMA_VERSION,)])
 
     def test_demo_orders_are_seeded_and_verified(self):
         result = check_order("5", "AHMAD@gmail.com")
@@ -81,7 +80,7 @@ class DatabaseLayerTests(unittest.TestCase):
             "Please provide your order number.",
             session_id="anonymous-test-session",
         )
-        with closed_sqlite_connection(self.db_path) as connection:
+        with sqlite_connection(self.db_path) as connection:
             row = connection.execute(
                 """SELECT customer_message, ai_response, session_id, expires_at
                    FROM conversations ORDER BY id DESC LIMIT 1"""
@@ -99,7 +98,7 @@ class DatabaseLayerTests(unittest.TestCase):
         )
         result = database.purge_expired_data()
         self.assertGreaterEqual(result["conversations_deleted"], 1)
-        with closed_sqlite_connection(self.db_path) as connection:
+        with sqlite_connection(self.db_path) as connection:
             count = connection.execute(
                 "SELECT COUNT(*) FROM conversations WHERE session_id = ?",
                 ("expired-session",),
@@ -112,8 +111,26 @@ class DatabaseLayerTests(unittest.TestCase):
             "demo.customer@example.com",
             "A demo support request",
         )
-        self.assertTrue(ticket_manager.update_ticket_status(ticket_id, "Resolved"))
-        with closed_sqlite_connection(self.db_path) as connection:
+        from unittest.mock import patch
+        import auth
+
+        with patch.dict(
+            os.environ,
+            {
+                "STAFF_BOOTSTRAP_EMAIL": "phase1-admin@example.com",
+                "STAFF_BOOTSTRAP_NAME": "Phase 1 Test Admin",
+                "STAFF_BOOTSTRAP_PASSWORD": "phase1-test-password-123",
+            },
+        ):
+            auth.bootstrap_admin_from_secrets()
+        admin = auth.authenticate_staff(
+            "phase1-admin@example.com", "phase1-test-password-123"
+        )
+        self.assertIsNotNone(admin)
+        self.assertTrue(
+            ticket_manager.update_ticket_status(ticket_id, "Resolved", admin["id"])
+        )
+        with sqlite_connection(self.db_path) as connection:
             row = connection.execute(
                 "SELECT status, resolved_at, expires_at FROM tickets WHERE id = ?",
                 (ticket_id,),
@@ -124,7 +141,7 @@ class DatabaseLayerTests(unittest.TestCase):
 
     def test_existing_legacy_database_is_migrated_without_losing_records(self):
         legacy_path = Path(self.temp_dir.name) / "legacy.db"
-        with closed_sqlite_connection(legacy_path) as connection:
+        with sqlite_connection(legacy_path) as connection:
             connection.execute(
                 """CREATE TABLE conversations (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -151,17 +168,23 @@ class DatabaseLayerTests(unittest.TestCase):
 
         os.environ["SQLITE_DB_PATH"] = str(legacy_path)
         database.initialize_database()
-        with closed_sqlite_connection(legacy_path) as connection:
+        with sqlite_connection(legacy_path) as connection:
             conversation = connection.execute(
                 "SELECT customer_message, ai_response, session_id, expires_at FROM conversations"
             ).fetchone()
-            conversation_columns = {
-                row[1] for row in connection.execute("PRAGMA table_info(conversations)").fetchall()
-            }
             ticket_columns = {
-                row[1] for row in connection.execute("PRAGMA table_info(tickets)").fetchall()
+                row[1]
+                for row in connection.execute("PRAGMA table_info(tickets)").fetchall()
             }
         self.assertEqual(conversation[:2], ("legacy question", "legacy answer"))
+        with sqlite_connection(legacy_path) as connection:
+            conversation_columns = {
+                row[1]
+                for row in connection.execute(
+                    "PRAGMA table_info(conversations)"
+                ).fetchall()
+        }
+
         self.assertIn("session_id", conversation_columns)
         self.assertIn("assigned_to", ticket_columns)
         self.assertIn("resolved_at", ticket_columns)

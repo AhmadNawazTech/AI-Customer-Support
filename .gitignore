@@ -17,3 +17,6 @@ support.db
 
 # Local development files
 .streamlit/secrets.toml
+
+# Local patch archive
+techstore-phase2-staff-auth-patch.zip

@@ -309,3 +309,9 @@ Full-Stack Developer | AI Application Developer
 ---
 
 *Built as a practical AI application to explore real-world customer support automation using Python and Google's Gemini API.*
+
+## Staff authentication and ticket permissions
+
+The support dashboard uses individual staff accounts. The first administrator is created once from `STAFF_BOOTSTRAP_EMAIL`, `STAFF_BOOTSTRAP_NAME`, and `STAFF_BOOTSTRAP_PASSWORD` in `.env` or Streamlit Secrets. The bootstrap password must be at least 12 characters, is stored only as a salted scrypt hash, and must be changed at first sign-in. Remove the bootstrap settings after the first administrator has been created.
+
+Administrators can create, deactivate, and reactivate support-agent accounts. Each new agent receives a generated temporary password and must change it at first sign-in. Administrators can see and assign all tickets. Support agents can see and update only tickets assigned to their own staff account; the database query enforces this restriction. See [docs/STAFF_AUTH_SETUP.md](docs/STAFF_AUTH_SETUP.md) for setup instructions.
