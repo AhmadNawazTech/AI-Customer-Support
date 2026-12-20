@@ -1,23 +1,22 @@
-venv/
-.env
-__pycache__/
-*.pyc
-.streamlit/secrets.toml
 # Environment variables and secrets
 .env
 .env.*
+!/.env.example
+.streamlit/secrets.toml
 
-# Python virtual environment
+# Python virtual environments and bytecode
 venv/
 .venv/
-
-# Python cache
 __pycache__/
 *.py[cod]
+.pytest_cache/
 
-# Database containing customer data
+# Local databases containing customer or test data
 support.db
 *.db
 
 # Local development files
 .streamlit/secrets.toml
+
+# Local patch archive
+techstore-phase2-staff-auth-patch.zip

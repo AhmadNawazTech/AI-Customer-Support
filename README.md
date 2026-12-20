@@ -261,6 +261,19 @@ These tests cover order operations, Gemini tools, agent behavior, and semantic F
 
 **Deployment note:** The current admin dashboard is intended for local development and demonstration. Add authentication and appropriate access controls before exposing administrative functionality publicly.
 
+
+## Database backends (upgrade in progress)
+
+The upgrade branch supports **SQLite for local development** and **Neon PostgreSQL for hosted deployment**. Set `DATABASE_URL` to a PostgreSQL connection string to select PostgreSQL; otherwise the application uses `SQLITE_DB_PATH` (default: `support.db`).
+
+- Run `pip install -r requirements.txt` to install the PostgreSQL driver as well as the existing application dependencies.
+- Copy `.env.example` to `.env` for local development.
+- For Streamlit Community Cloud, configure `DATABASE_URL`, `GEMINI_API_KEY`, and `GEMINI_MODEL` in the app's Secrets settings.
+- Schema initialization is idempotent and adds the new conversation and ticket columns to an existing SQLite database without deleting its rows.
+- Demo orders seed automatically in SQLite by default. PostgreSQL demo seeding is disabled unless `SEED_DEMO_DATA=true` is explicitly set.
+
+See [`docs/DATABASE_SETUP.md`](docs/DATABASE_SETUP.md) for configuration, migration limits, retention behavior, and tests. This upgrade branch is still under development; the full production feature set has not yet been implemented or verified.
+
 ## 🎯 Project Goals
 
 This project was developed to gain practical experience with:
@@ -296,3 +309,9 @@ Full-Stack Developer | AI Application Developer
 ---
 
 *Built as a practical AI application to explore real-world customer support automation using Python and Google's Gemini API.*
+
+## Staff authentication and ticket permissions
+
+The support dashboard uses individual staff accounts. The first administrator is created once from `STAFF_BOOTSTRAP_EMAIL`, `STAFF_BOOTSTRAP_NAME`, and `STAFF_BOOTSTRAP_PASSWORD` in `.env` or Streamlit Secrets. The bootstrap password must be at least 12 characters, is stored only as a salted scrypt hash, and must be changed at first sign-in. Remove the bootstrap settings after the first administrator has been created.
+
+Administrators can create, deactivate, and reactivate support-agent accounts. Each new agent receives a generated temporary password and must change it at first sign-in. Administrators can see and assign all tickets. Support agents can see and update only tickets assigned to their own staff account; the database query enforces this restriction. See [docs/STAFF_AUTH_SETUP.md](docs/STAFF_AUTH_SETUP.md) for setup instructions.
