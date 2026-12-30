@@ -1,23 +1,25 @@
-import re
-import os
+"""TechStore chatbot orchestration using the Production RAG API."""
 
-from gemini_tools import run_gemini_agent
-from dotenv import load_dotenv
-from google import genai
-from google.genai import types
+import logging
+import re
 
 from database import (
     create_database,
     get_order_by_email,
     save_conversation,
 )
-from faq_service import search_faq
-from prompts import SYSTEM_PROMPT
+from rag_client import RAGClientError, ask_rag
 from ticket_manager import escalate_to_human, is_valid_email
 
 
+logger = logging.getLogger(__name__)
+
+
 def extract_order_number(message):
-    pattern = r"\border\s*(?:number|no\.?|#)?\s*(?:is\s*)?[:#-]?\s*(\d+)\b"
+    pattern = (
+        r"\border\s*(?:number|no\.?|#)?\s*"
+        r"(?:is\s*)?[:#-]?\s*(\d+)\b"
+    )
 
     match = re.search(pattern, message, re.IGNORECASE)
 
@@ -25,6 +27,7 @@ def extract_order_number(message):
         return match.group(1)
 
     return None
+
 
 def extract_email(message):
     pattern = r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
@@ -36,18 +39,18 @@ def extract_email(message):
 
     return None
 
+
 def is_new_customer_request(message):
     message = message.strip().lower()
 
-    # Common greetings and new requests
     if message in ["hello", "hi", "hey", "help", "thanks"]:
         return True
 
-    # Questions or messages containing multiple words
     if "?" in message or len(message.split()) > 1:
         return True
 
     return False
+
 
 def get_order_status(order_number, customer_email):
     order = get_order_by_email(order_number, customer_email)
@@ -63,12 +66,12 @@ def get_order_status(order_number, customer_email):
     status_messages = {
         "Processing": "Your order is being prepared.",
         "Shipped": "Your order has been dispatched and is on its way.",
-        "Delivered": "Your order has been successfully delivered."
+        "Delivered": "Your order has been successfully delivered.",
     }
 
     status_description = status_messages.get(
         status,
-        "Your order status has been updated."
+        "Your order status has been updated.",
     )
 
     answer = (
@@ -85,42 +88,78 @@ def get_order_status(order_number, customer_email):
     return answer
 
 
-load_dotenv()
-
-API_KEY = os.getenv("GEMINI_API_KEY")
-MODEL = os.getenv("GEMINI_MODEL")
-
-if not API_KEY or not MODEL:
-    raise ValueError("Gemini API key or model is missing from .env")
-
-client = genai.Client(api_key=API_KEY)
-
-
 def create_chat_session():
-    return client.chats.create(
-        model=MODEL,
-        config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT
-        )
-    )
+    """
+    Compatibility function for the existing Streamlit application.
 
-chat = create_chat_session()
+    The Production RAG API now manages model requests, so the customer
+    application no longer needs its own Gemini chat session.
+    """
+    return None
+
+
+def get_general_response(message):
+    """Handle common conversational messages without a RAG request."""
+
+    normalized_message = message.strip().lower()
+
+    greetings = {
+        "hi",
+        "hello",
+        "hey",
+        "good morning",
+        "good afternoon",
+        "good evening",
+    }
+
+    thanks_messages = {
+        "thanks",
+        "thank you",
+        "thank you so much",
+    }
+
+    if normalized_message in greetings:
+        return (
+            "Hello! Welcome to TechStore. "
+            "How can I help you today?"
+        )
+
+    if normalized_message in thanks_messages:
+        return (
+            "You're welcome! Let me know if you need "
+            "any further help with TechStore."
+        )
+
+    if normalized_message == "help":
+        return (
+            "I can help with TechStore orders, products, shipping, "
+            "payment methods, returns, and warranty questions. "
+            "You can also ask to speak with our support team."
+        )
+
+    return None
 
 
 def get_ai_response(
     message,
     pending_order_number=None,
-    chat_session=None
+    chat_session=None,
 ):
+    """
+    Handle customer messages.
+
+    Order verification remains local and database-based.
+    General TechStore knowledge questions are sent to the RAG API.
+
+    chat_session remains in the signature for compatibility with app.py.
+    """
 
     try:
-                # Verify email if an order is pending
-                # Verify email if an order is pending
+        # Handle an existing order verification request.
         if pending_order_number:
 
             normalized_message = message.strip().lower()
 
-            # Cancel order verification
             cancel_commands = [
                 "cancel",
                 "cancel order lookup",
@@ -128,7 +167,7 @@ def get_ai_response(
                 "forget it",
                 "never mind",
                 "nevermind",
-                "no thanks"
+                "no thanks",
             ]
 
             if normalized_message in cancel_commands:
@@ -140,11 +179,9 @@ def get_ai_response(
                 save_conversation(message, answer)
                 return answer, None
 
-            # Extract email from natural language
             customer_email = extract_email(message)
 
             if not customer_email or not is_valid_email(customer_email):
-
                 answer = (
                     f"I still have your order #{pending_order_number}. "
                     "Please provide the registered email address "
@@ -154,10 +191,10 @@ def get_ai_response(
                 save_conversation(message, answer)
                 return answer, pending_order_number
 
-            # Verify email against the database
+            # Verify the email against the order database.
             order = get_order_by_email(
                 pending_order_number,
-                customer_email
+                customer_email,
             )
 
             if not order:
@@ -169,18 +206,18 @@ def get_ai_response(
                 save_conversation(message, answer)
                 return answer, pending_order_number
 
-            # Email verified: retrieve actual order details
+            # Email verified: retrieve the actual order details.
             answer = get_order_status(
                 pending_order_number,
-                customer_email
+                customer_email,
             )
 
             save_conversation(message, answer)
 
-            # Clear pending order after successful verification
+            # Clear pending verification after success.
             return answer, None
 
-        # Detect order number
+        # Detect an order number and begin identity verification.
         order_number = extract_order_number(message)
 
         if order_number:
@@ -193,42 +230,68 @@ def get_ai_response(
             save_conversation(message, answer)
             return answer, order_number
 
-        # Search company FAQs using semantic search
-        faq_result = search_faq(message)
+        # Respond to simple greetings and thanks locally.
+        general_answer = get_general_response(message)
 
-        if faq_result:
-            answer = faq_result["answer"]
+        if general_answer:
+            save_conversation(message, general_answer)
+            return general_answer, None
 
-        else:
-            active_chat = chat_session or chat
+        # Send company knowledge questions to the Production RAG API.
+        rag_result = ask_rag(message)
 
-            response = active_chat.send_message(
-                f"""
-                Customer question: {message}
+        status = rag_result.get("status")
 
-                No matching company FAQ was found.
+        if status == "success":
+            answer = rag_result["answer"]
 
-                Do not invent company policies, prices,
-                order details, or other company information.
-
-                If necessary, ask the customer for more details.
-                """
+        elif status == "blocked":
+            answer = (
+                "I can help with TechStore-related questions, "
+                "including products, orders, shipping, payments, "
+                "returns, and warranty."
             )
 
-            answer = response.text
+        elif status == "no_evidence":
+            answer = (
+                "I couldn't find verified information about that "
+                "in TechStore's knowledge base. Please contact "
+                "support@techstore.com or create a support ticket "
+                "so our team can help."
+            )
 
+        else:
+            answer = (
+                "I'm sorry, but I couldn't process that request. "
+                "Please try again."
+            )
+
+        # Preserve the existing conversation history in the database.
         save_conversation(message, answer)
+
         return answer, None
 
-    except Exception as error:
-        print("AI Error:", error)
+    except RAGClientError as error:
+        # The RAG client provides safe, customer-facing error messages.
+        logger.warning("The Production RAG API request failed.")
+
+        answer = str(error)
+
+        try:
+            save_conversation(message, answer)
+        except Exception:
+            logger.exception("Could not save the RAG error response.")
+
+        return answer, pending_order_number
+
+    except Exception:
+        logger.exception("Unexpected chatbot error.")
 
         return (
             "I'm sorry, but I'm temporarily unable to process "
             "your request. Please try again in a moment.",
-            pending_order_number
+            pending_order_number,
         )
-
 
 
 if __name__ == "__main__":
@@ -251,8 +314,12 @@ if __name__ == "__main__":
         if not user_message:
             continue
 
-        # Check whether customer requests human support
-        if user_message.lower() in ["human support", "talk to human", "create ticket"]:
+        # Preserve the existing human-support ticket workflow.
+        if user_message.lower() in [
+            "human support",
+            "talk to human",
+            "create ticket",
+        ]:
             print("\nPlease provide your details.")
 
             name = input("Your name: ").strip()
@@ -273,20 +340,29 @@ if __name__ == "__main__":
             print("Email:", email)
             print("Issue:", issue)
 
-            confirmation = input("Create this ticket? (yes/no): ").lower().strip()
+            confirmation = (
+                input("Create this ticket? (yes/no): ")
+                .lower()
+                .strip()
+            )
 
             if confirmation == "yes":
-                ticket_message = escalate_to_human(name, email, issue)
+                ticket_message = escalate_to_human(
+                    name,
+                    email,
+                    issue,
+                )
 
                 print("\nSupport:", ticket_message)
             else:
                 print("\nSupport: Ticket creation cancelled.")
+
             print("--------------------------------")
             continue
 
         answer, pending_order_number = get_ai_response(
             user_message,
-            pending_order_number
+            pending_order_number,
         )
 
         print("Support:", answer)
