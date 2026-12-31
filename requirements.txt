@@ -2,3 +2,4 @@ google-genai
 python-dotenv
 streamlit
 psycopg[binary]>=3.2,<4
+httpx>=0.27,<1
