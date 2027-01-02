@@ -222,9 +222,9 @@ def get_ai_response(
 
         if order_number:
             answer = (
-                f"I found order number #{order_number}. "
-                "Please enter the email address associated "
-                "with this order to verify your identity."
+                f"I can help check order #{order_number}. "
+                "Please enter the email address you used "
+                "when placing this order so I can verify the details."
             )
 
             save_conversation(message, answer)
